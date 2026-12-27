@@ -57,6 +57,18 @@ export function diaNormal(barras, dias = DIAS_NORMALES) {
   return Math.round((cambios.reduce((a, b) => a + b, 0) / cambios.length) * 10) / 10;
 }
 
+/// Si de una inversión no se han podido bajar los precios, se queda con lo que
+/// ya había calculado. Sin esto, un día sin red vaciaba el historial entero.
+export function conservar(nuevo, anterior, sinPrecios) {
+  for (const id of sinPrecios) {
+    for (const parte of ['resultados', 'fed', 'diaNormal']) {
+      const previo = anterior?.[parte]?.[id];
+      if (previo !== undefined && previo !== null) nuevo[parte][id] = previo;
+    }
+  }
+  return nuevo;
+}
+
 // Hora a la que la Fed anuncia (14:00 en Nueva York) frente al cierre de cada
 // mercado: en EE. UU. y en cripto reacciona ese día; Tokio ya ha cerrado.
 const CUANDO_FED = { eeuu: 'antes', cripto: 'antes', tokio: 'despues' };
@@ -84,7 +96,8 @@ function guardar(datos, clave) {
   fs.writeFileSync(ARCHIVO, cifrar(JSON.stringify(datos), clave) + '\n');
 }
 
-async function actualizar(config) {
+async function actualizar(config, anterior) {
+  const sinPrecios = [];
   const salida = { generadoEl: new Date().toISOString(), config, resultados: {}, fed: {}, diaNormal: {}, avisos: [] };
   const fed = [...config.fed].sort().slice(-FED_A_MIRAR);
 
@@ -93,7 +106,8 @@ async function actualizar(config) {
     try {
       barras = await cierres(activo.yahoo);
     } catch (e) {
-      salida.avisos.push(`${activo.id}: sin precios (${e.message})`);
+      salida.avisos.push(`${activo.id}: sin precios (${e.message}); se conserva lo que había`);
+      sinPrecios.push(activo.id);
       continue;
     }
     salida.diaNormal[activo.id] = diaNormal(barras);
@@ -109,7 +123,9 @@ async function actualizar(config) {
     const fedReacciones = fed.map((f) => reaccion(barras, f, CUANDO_FED[activo.mercado] ?? 'antes')).filter(Boolean);
     if (fedReacciones.length >= 4) salida.fed[activo.id] = { reacciones: fedReacciones, resumen: resumen(fedReacciones) };
   }
-  return salida;
+  // Sin un solo precio no hay nada nuevo que guardar.
+  if (sinPrecios.length === config.activos.length) return null;
+  return conservar(salida, anterior, sinPrecios);
 }
 
 // ── Lectura ─────────────────────────────────────────────────────────────────
@@ -149,10 +165,16 @@ if (esPrincipal) {
   } else if (orden === 'actualizar') {
     // Con --config, empieza de una configuración nueva (solo la primera vez).
     const i = args.indexOf('--config');
+    const anterior = fs.existsSync(ARCHIVO) ? leer(clave) : null;
     const config = i >= 0 ? JSON.parse(fs.readFileSync(args[i + 1], 'utf8')) : leer(clave).config;
-    const h = await actualizar(config);
-    guardar(h, clave);
-    mostrar(h);
+    const h = await actualizar(config, anterior);
+    if (h) {
+      guardar(h, clave);
+      mostrar(h);
+    } else {
+      console.log('No se ha podido bajar ningún precio: el historial se queda como estaba.\n');
+      if (anterior) mostrar(anterior);
+    }
   } else if (orden === 'resultados') {
     const [id, fecha, cuando] = args;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha ?? '') || !['antes', 'despues'].includes(cuando)) {

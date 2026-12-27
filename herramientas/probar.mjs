@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { cifrar, descifrar, ahoraEnMadrid } from './comun.mjs';
 import { validar } from './validar.mjs';
 import { decidir, firmar } from './aviso.mjs';
-import { reaccion, resumen, diaNormal } from './historial.mjs';
+import { conservar, reaccion, resumen, diaNormal } from './historial.mjs';
 
 if (process.argv.includes('--vector')) {
   const clave = crypto.randomBytes(32);
@@ -225,6 +225,14 @@ prueba('el resumen cuenta subidas, bajadas y la media sin signo', () => {
 prueba('el día normal es la media de los movimientos diarios sin signo', () => {
   const b = Array.from({ length: 21 }, (_, i) => ({ fecha: `d${i}`, cierre: i % 2 ? 102 : 100 }));
   assert.equal(diaNormal(b, 20), 2);
+});
+
+prueba('sin precios de una inversión, se conserva su historial anterior', () => {
+  const nuevo = { resultados: { SHOP: 'nuevo' }, fed: {}, diaNormal: { SHOP: 3 } };
+  const antes = { resultados: { META: 'viejo', SHOP: 'viejo' }, fed: { META: 'viejo' }, diaNormal: { META: 2, SHOP: 1 } };
+  assert.deepEqual(conservar(nuevo, antes, ['META']),
+    { resultados: { SHOP: 'nuevo', META: 'viejo' }, fed: { META: 'viejo' }, diaNormal: { SHOP: 3, META: 2 } });
+  assert.deepEqual(conservar({ resultados: {}, fed: {}, diaNormal: {} }, null, ['META']), { resultados: {}, fed: {}, diaNormal: {} });
 });
 
 console.log(`\n${pasadas} pruebas pasadas.`);
